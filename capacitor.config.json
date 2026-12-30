@@ -1,0 +1,2 @@
+{"appId":"cu.pakinux.cell","appName":"pakinux-cell","webDir":"www",
+"plugins":{"CapacitorHttp":{"enabled":true},"CapacitorCookies":{"enabled":true}}}
