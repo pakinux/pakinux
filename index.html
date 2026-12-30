@@ -1,0 +1,104 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>pakinux-cell</title>
+<style>
+body{margin:0;padding:40px 24px;font-family:sans-serif;background:#062b4f;color:#fff;text-align:center}
+input,button{box-sizing:border-box;width:100%;padding:14px;margin:6px 0;border:0;border-radius:8px;font-size:17px}
+button{background:#35c2ff;color:#042038;font-weight:bold}
+button:disabled{opacity:.5}
+.sec{background:transparent;color:#fff;border:1px solid #35c2ff}
+#tiempo{font-size:56px;margin:24px 0;font-variant-numeric:tabular-nums}
+#msg{min-height:22px;color:#ffd166}
+</style></head><body>
+<h1>pakinux-cell</h1>
+<form id="login">
+ <input id="user" placeholder="usuario@nauta.com.cu" autocapitalize="off" autocomplete="username" required>
+ <input id="pass" type="password" placeholder="Contraseña" autocomplete="current-password" required>
+ <button>Conectar</button>
+</form>
+<div id="panel" hidden>
+ <p id="quien"></p><div id="tiempo">--:--:--</div>
+ <button id="recuperar">Recuperar la hora</button>
+ <button id="salir" class="sec">Cerrar sesión</button>
+</div>
+<p id="msg"></p>
+<button id="contacto" class="sec">Contactar</button>
+<div id="info" hidden>
+ <p><a style="color:#fff" href="mailto:pakinux@gmail.com">pakinux@gmail.com</a><br>
+ <a style="color:#fff" href="tel:+5351143800">+53 51143800</a><br>author Francisco Lores</p>
+</div>
+<script>
+const BASE = 'https://secure.etecsa.net:8443';
+const $ = id => document.getElementById(id);
+let sesion = null;
+try { sesion = JSON.parse(localStorage.getItem('sesion')); } catch (e) {}
+
+const msg = t => $('msg').textContent = t;
+const guardar = () => sesion ? localStorage.setItem('sesion', JSON.stringify(sesion))
+                             : localStorage.removeItem('sesion');
+
+async function pedir(ruta, datos) {
+  const r = await fetch(BASE + ruta, datos ? {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams(datos).toString()
+  } : undefined);
+  if (!r.ok) throw new Error('El portal respondió con error ' + r.status);
+  return r.text();
+}
+
+function pintar() {
+  $('login').hidden = !!sesion;
+  $('panel').hidden = !sesion;
+  if (!sesion) return;
+  $('quien').textContent = sesion.datos.username;
+  if (!sesion.fin) return $('tiempo').textContent = '--:--:--';
+  const s = Math.max(0, Math.round((sesion.fin - Date.now()) / 1000));
+  $('tiempo').textContent = [s / 3600, s / 60 % 60, s % 60]
+    .map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+}
+
+async function recuperar() {
+  const t = await pedir('/EtecsaQueryServlet', {op: 'getLeftTime', ...sesion.datos});
+  const m = t.match(/(\d+):(\d\d):(\d\d)/);
+  if (!m) throw new Error('El portal no devolvió el tiempo. Intente de nuevo.');
+  sesion.fin = Date.now() + (m[1] * 3600 + +m[2] * 60 + +m[3]) * 1000;
+  guardar(); pintar();
+}
+
+async function entrar() {
+  const username = $('user').value.trim().toLowerCase();
+  const pagina = new DOMParser().parseFromString(await pedir('/'), 'text/html');
+  const form = {};
+  pagina.querySelectorAll('#formulario input[name]').forEach(i => form[i.name] = i.value);
+  if (!form.CSRFHW) throw new Error('No se encontró el portal. Conéctese al WiFi de ETECSA sin sesión abierta.');
+  const r = await pedir('/LoginServlet', {...form, username, password: $('pass').value});
+  const uuid = r.match(/ATTRIBUTE_UUID=(\w+)/);
+  if (!uuid) {
+    const aviso = r.match(/alert\(\s*["'](.+?)["']\s*\)/);
+    throw new Error(aviso ? aviso[1] : 'No se pudo autenticar. Revise usuario y contraseña.');
+  }
+  sesion = {datos: {username, ATTRIBUTE_UUID: uuid[1], CSRFHW: form.CSRFHW, wlanuserip: form.wlanuserip || ''}};
+  guardar(); $('pass').value = ''; pintar();
+  await recuperar();
+}
+
+async function salir() {
+  const r = await pedir('/LogoutServlet?' + new URLSearchParams({...sesion.datos, remove: '1'}));
+  if (!r.includes('SUCCESS')) throw new Error('No se confirmó el cierre. Intente otra vez.');
+  sesion = null; guardar(); pintar(); msg('Sesión cerrada');
+}
+
+async function hacer(boton, tarea) {
+  boton.disabled = true; msg('Espere…');
+  try { msg(''); await tarea(); }
+  catch (e) { msg(e.message || 'Sin conexión con el portal'); }
+  boton.disabled = false;
+}
+
+$('login').onsubmit = e => { e.preventDefault(); hacer(e.submitter, entrar); };
+$('recuperar').onclick = e => hacer(e.target, recuperar);
+$('salir').onclick = e => hacer(e.target, salir);
+$('contacto').onclick = () => $('info').hidden = !$('info').hidden;
+setInterval(pintar, 1000);
+pintar();
+</script></body></html>
